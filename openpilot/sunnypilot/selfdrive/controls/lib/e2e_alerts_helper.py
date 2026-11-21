@@ -5,14 +5,16 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 
+import time
+
 from openpilot.cereal import messaging, custom
 
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
+from openpilot.sunnypilot.selfdrive.controls.lib.stopped_signal import CUE, SERVICE
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 
-GREEN_LIGHT_X_THRESHOLD = 30
 LEAD_DEPART_DIST_THRESHOLD = 1.0
 TRIGGER_TIMER_THRESHOLD = 0.3
 
@@ -27,8 +29,7 @@ class E2EAlertsHelper:
   def __init__(self):
     self._params = Params()
     self.frame = -1
-    self.green_light_state = E2EStates.INACTIVE
-    self.prev_green_light_state = E2EStates.INACTIVE
+    self.signal_socket = messaging.sub_sock(SERVICE, conflate=True)
     self.lead_depart_state = E2EStates.INACTIVE
     self.prev_lead_depart_state = E2EStates.INACTIVE
 
@@ -37,7 +38,6 @@ class E2EAlertsHelper:
     self.lead_depart_alert = False
     self.lead_depart_alert_enabled = self._params.get_bool("LeadDepartAlert")
 
-    self.green_light_trigger_timer = 0
     self.lead_depart_trigger_timer = 0
     self.last_lead_distance = -1
     self.last_moving_frame = -1
@@ -59,8 +59,6 @@ class E2EAlertsHelper:
     CS = sm['carState']
     CC = sm['carControl']
 
-    model_x = sm['modelV2'].position.x
-    max_idx = len(model_x) - 1
     self.has_lead = sm['radarState'].leadOne.present
     lead_dRel = sm['radarState'].leadOne.dRel
 
@@ -72,19 +70,6 @@ class E2EAlertsHelper:
     recent_moving = self.last_moving_frame == -1 or (self.frame - self.last_moving_frame) * DT_MDL < 2.0
 
     self.allowed = not moving and not CS.gasPressed and not CC.enabled and not recent_moving
-
-    # Green Light Alert
-    green_light_trigger = False
-    if self.green_light_state == E2EStates.ARMED:
-      if model_x[max_idx] > GREEN_LIGHT_X_THRESHOLD:
-        self.green_light_trigger_timer += 1
-      else:
-        self.green_light_trigger_timer = 0
-
-      if self.green_light_trigger_timer * DT_MDL > TRIGGER_TIMER_THRESHOLD:
-        green_light_trigger = True
-    elif self.green_light_state != E2EStates.ARMED:
-      self.green_light_trigger_timer = 0
 
     # Lead Departure Alert
     close_lead_valid = self.has_lead and lead_dRel < 8.0
@@ -120,7 +105,7 @@ class E2EAlertsHelper:
 
     self.last_allowed = self.allowed
 
-    return green_light_trigger, lead_depart_trigger
+    return lead_depart_trigger
 
   @staticmethod
   def update_state_machine(state: int, enabled: bool, allowed: bool, triggered: bool) -> tuple[int, bool]:
@@ -145,17 +130,17 @@ class E2EAlertsHelper:
   def update(self, sm: messaging.SubMaster, events_sp: EventsSP) -> None:
     self._read_params()
 
-    green_light_trigger, lead_depart_trigger = self.update_alert_trigger(sm)
+    lead_depart_trigger = self.update_alert_trigger(sm)
 
-    self.prev_green_light_state = self.green_light_state
     self.prev_lead_depart_state = self.lead_depart_state
 
-    self.green_light_state, self.green_light_alert = self.update_state_machine(
-      self.green_light_state,
-      self.green_light_alert_enabled,
-      self.allowed and not self.has_lead,
-      green_light_trigger
-    )
+    # Recheck standstill at delivery; the camera observer runs independently.
+    cue = messaging.recv_one_or_none(self.signal_socket)
+    self.green_light_alert = bool(cue is not None and cue.valid and cue.which() == SERVICE and
+                                  cue.customReservedRawData0 == CUE and self.green_light_alert_enabled and
+                                  sm.valid['carState'] and sm['carState'].standstill and sm['carState'].vEgo <= .1 and
+                                  0 <= time.monotonic() - sm.logMonoTime['carState'] * 1e-9 <= .3 and
+                                  0 <= time.monotonic() - cue.logMonoTime * 1e-9 <= .35)
 
     self.lead_depart_state, self.lead_depart_alert = self.update_state_machine(
       self.lead_depart_state,

@@ -53,7 +53,7 @@ class CircularAlertsRenderer:
       self._e2e_alert_display_timer -= 1
 
       if self._green_light_alert:
-        self._alert_text = "GREEN\nLIGHT"
+        self._alert_text = "CHECK\nLIGHT"
         self._alert_img = self._green_light_alert_img
       elif self._lead_depart_alert:
         self._alert_text = "LEAD VEHICLE\nDEPARTING"
