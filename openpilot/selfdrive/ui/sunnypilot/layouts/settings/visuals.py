@@ -59,10 +59,8 @@ class VisualsLayout(Widget):
       ),
       "GreenLightAlert": (
         lambda: tr("Green Traffic Light Alert (Beta)"),
-        tr("A chime and on-screen alert will play when the traffic light you are waiting for " +
-           "turns green and you have no vehicle in front of you." +
-           "<br>Note: This chime is only designed as a notification. " +
-           "It is the driver's responsibility to observe their environment and make decisions accordingly."),
+        tr("While stopped, chime when the forward camera sees a possible change from red to green. " +
+           "Works with driving assistance on or off and with traffic ahead. Check your signal and the intersection."),
         None,
       ),
       "LeadDepartAlert": (
